@@ -4,7 +4,8 @@ use crate::{FormatError, FormatResult};
 use ph_core::{ClipKind, FORMAT_VERSION, MIXER_INSERTS, PLAYLIST_TRACKS, Project};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 pub const PROJECT_FILE: &str = "project.json";
 pub const SAMPLES_DIR: &str = "samples";
@@ -30,16 +31,66 @@ pub fn project_to_json(project: &Project) -> String {
 
 /// Saves `project` into the folder `dir` (created if missing), along with empty `samples/`,
 /// `renders/` and `history/` folders. `project.json` is written to a temporary file and
-/// renamed, so a crash never leaves half a project. Saving twice is byte-identical.
+/// renamed, so a crash never leaves half a project. Saving twice is byte-identical. A
+/// project of another format version that this replaces is kept beside it first (see
+/// [`backup_other_version`]), since the older build that wrote it cannot read the new file.
 pub fn save_project(project: &Project, dir: &Path) -> FormatResult<()> {
     for sub in [SAMPLES_DIR, RENDERS_DIR, HISTORY_DIR] {
         let p = dir.join(sub);
         fs::create_dir_all(&p).map_err(io(&p))?;
     }
     let target = dir.join(PROJECT_FILE);
-    let tmp = dir.join(format!("{PROJECT_FILE}.tmp"));
-    fs::write(&tmp, project_to_json(project)).map_err(io(&tmp))?;
-    fs::rename(&tmp, &target).map_err(io(&target))
+    backup_other_version(dir)?;
+    replace_file(&target, project_to_json(project).as_bytes())
+}
+
+/// Writes `bytes` to a temporary file beside `target`, flushes it to the disk, and renames
+/// it into place: after a crash or a power cut `target` is the old file or the new one.
+fn replace_file(target: &Path, bytes: &[u8]) -> FormatResult<()> {
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let mut f = fs::File::create(&tmp).map_err(io(&tmp))?;
+    f.write_all(bytes).map_err(io(&tmp))?;
+    f.sync_all().map_err(io(&tmp))?;
+    drop(f);
+    fs::rename(&tmp, target).map_err(io(target))
+}
+
+/// Keeps the `project.json` in `dir` as `project.v<version>.json` (then `project.v<version>-2.json`,
+/// ...) when it is not of this build's format version. Never replaces a file; an identical
+/// copy already there is enough. Returns the copy, if one was needed.
+fn backup_other_version(dir: &Path) -> FormatResult<Option<PathBuf>> {
+    #[derive(serde::Deserialize)]
+    struct Version {
+        format_version: u64,
+    }
+    let file = dir.join(PROJECT_FILE);
+    let bytes = match fs::read(&file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(&file)(e)),
+    };
+    let v = match serde_json::from_slice::<Version>(&bytes) {
+        Ok(v) if v.format_version != FORMAT_VERSION as u64 => v.format_version,
+        _ => return Ok(None),
+    };
+    for n in 1.. {
+        let copy = dir.join(match n {
+            1 => format!("project.v{v}.json"),
+            n => format!("project.v{v}-{n}.json"),
+        });
+        match fs::read(&copy) {
+            Ok(b) if b == bytes => return Ok(Some(copy)),
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                replace_file(&copy, &bytes)?;
+                return Ok(Some(copy));
+            }
+            Err(e) => return Err(io(&copy)(e)),
+        }
+    }
+    unreachable!("the loop ends at the first free name")
 }
 
 /// Loads a project folder, migrating older versions to the current one and checking the
@@ -366,6 +417,62 @@ mod tests {
         save_project(&loaded, dir.path()).unwrap();
         assert_eq!(fs::read(dir.path().join(PROJECT_FILE)).unwrap(), first);
         assert!(!dir.path().join("project.json.tmp").exists());
+    }
+
+    /// The first save over an older project keeps the original, byte for byte; later saves
+    /// add nothing, and a second old file gets a name of its own.
+    #[test]
+    fn a_project_of_another_version_is_kept_before_it_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        let copies = || {
+            fs::read_dir(dir.path())
+                .unwrap()
+                .filter(|e| {
+                    let n = e.as_ref().unwrap().file_name();
+                    n.to_string_lossy().starts_with("project.")
+                })
+                .count()
+        };
+        let old = project_to_json(&sample()).replacen(
+            &format!("\"format_version\": {FORMAT_VERSION}"),
+            "\"format_version\": 2",
+            1,
+        );
+        fs::write(at(PROJECT_FILE), &old).unwrap();
+        let p = load_project(dir.path()).unwrap();
+        assert_eq!(copies(), 1, "opening writes nothing");
+        save_project(&p, dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(at("project.v2.json")).unwrap(), old);
+        assert_eq!(load_project(dir.path()).unwrap(), p);
+        save_project(&p, dir.path()).unwrap();
+        assert_eq!(copies(), 2);
+
+        // the same old file put back: the copy is already there
+        fs::write(at(PROJECT_FILE), &old).unwrap();
+        save_project(&p, dir.path()).unwrap();
+        assert_eq!(copies(), 2);
+
+        let other = format!("{old}\n");
+        fs::write(at(PROJECT_FILE), &other).unwrap();
+        save_project(&p, dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(at("project.v2.json")).unwrap(), old);
+        assert_eq!(fs::read_to_string(at("project.v2-2.json")).unwrap(), other);
+        assert_eq!(copies(), 3);
+    }
+
+    /// When the copy cannot be made, the old project is not replaced.
+    #[test]
+    fn no_copy_no_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(PROJECT_FILE);
+        fs::write(&file, "{ \"format_version\": 2 }").unwrap();
+        fs::create_dir(dir.path().join("project.v2.json")).unwrap();
+        assert!(save_project(&sample(), dir.path()).is_err());
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "{ \"format_version\": 2 }"
+        );
     }
 
     #[test]

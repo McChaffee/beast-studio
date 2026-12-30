@@ -355,7 +355,7 @@ The aim is a professional first impression, at FL-level density and polish, in o
 **Decided 2026-10-10.**
 
 **Native project: a folder**
-- `project.json`: the `ph-core` model, versioned, with ordered migrations. It's pretty-printed with stable key order, so it reads well to humans, agents and git diffs.
+- `project.json`: the `ph-core` model, versioned, with ordered migrations. It's pretty-printed with stable key order, so it reads well to humans, agents and git diffs. A save that would replace a file of another format version keeps that file first, as `project.v<version>.json`.
 - `samples/` holds collected audio, `renders/` holds freezes and bounces, and `history/` holds the optional persisted per-author patch log.
 - **Export as `.phz`:** zips the folder, with samples collected, for sharing.
 - Large opaque blobs (plugin states) are stored as separate files referenced from `project.json`, so they don't bloat it.

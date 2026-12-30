@@ -4,7 +4,13 @@ All notable changes to Beast Studio (formerly Patternhaus). Versions follow the 
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- **A project from an older version is kept when it is upgraded.** The first save that writes a
+  project in a newer file format first keeps the original beside it, as `project.v2.json` (with
+  the old format's number). To go back, rename it to `project.json`.
+- Saving flushes `project.json` to the disk before it replaces the old one, so a power cut
+  during a save leaves a whole file.
 
 ## [v0.4.0-m3b] - Milestone 3b: scripts, controls and skins
 
