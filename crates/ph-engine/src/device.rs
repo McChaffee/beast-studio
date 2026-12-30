@@ -7,6 +7,7 @@
 //! message. The data callback is the only real-time code here: it calls
 //! [`Runtime::process_interleaved`] under `assert_no_alloc`.
 
+use crate::device_loss::{Beat, Losses};
 use crate::runtime::Runtime;
 use crate::{EngineConfig, EngineError, EngineResult};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -48,9 +49,10 @@ fn pick_host(exclusive: bool) -> EngineResult<cpal::Host> {
 }
 
 /// Opens the output device. `make(sample_rate, buffer_frames)` builds the runtime for the
-/// settings the device actually accepted.
+/// settings the device actually accepted. A device that stops later is reported to `losses`.
 pub(crate) fn open(
     config: &EngineConfig,
+    losses: Losses,
     make: impl FnOnce(u32, u32) -> EngineResult<Runtime> + Send + 'static,
 ) -> EngineResult<DeviceHandle> {
     let cfg = config.clone();
@@ -121,10 +123,13 @@ pub(crate) fn open(
             let channels = sc.channels as usize;
             let rate = sc.sample_rate as f64;
             let rig_shared = rt.rig.shared.clone();
+            let beat = Beat::default();
+            let alive = beat.clone();
             let stream = device.build_output_stream(
                 sc,
                 move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                     crate::rt::enable_ftz_daz();
+                    alive.tick();
                     // how far ahead of the speakers this block is (recording latency
                     // compensation); an atomic store, no allocation
                     let ts = info.timestamp();
@@ -134,7 +139,7 @@ pub(crate) fn open(
                         .store((ahead.as_secs_f64() * rate).round() as u32, Relaxed);
                     crate::rt::no_alloc(|| rt.process_interleaved(data, channels));
                 },
-                |_err| {},
+                move |e| losses.on_error(None, &e, &beat),
                 None,
             );
             let stream = match stream {

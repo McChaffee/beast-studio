@@ -902,6 +902,21 @@ impl PhApp {
                 if self.core.dirty {
                     ui.label(mono("UNSAVED".to_string(), c.warn));
                 }
+                if let Some(l) = self.core.device_losses.first() {
+                    let (text, message) = match l.input {
+                        None => ("NO AUDIO", l.message()),
+                        Some(_) => ("INPUT LOST", l.message()),
+                    };
+                    if l.input.is_none()
+                        && btn(ui, "Reconnect")
+                            .on_hover_text("Open the audio device again")
+                            .clicked()
+                    {
+                        self.core.reconnect_audio();
+                    }
+                    ui.label(mono(text.to_string(), c.error))
+                        .on_hover_text(message);
+                }
                 let n = self.core.dispatch.in_flight();
                 if n > 0 {
                     ui.label(mono(format!("{n} PENDING"), c.dim));

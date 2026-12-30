@@ -18,6 +18,7 @@
 //! side says so too, see `device.rs`), so exclusive input exists only in the `asio` build. A
 //! follow-up can add it when cpal does (or through a small WASAPI binding of our own).
 
+use crate::device_loss::{Beat, Losses};
 use crate::record::*;
 use crate::{EngineError, EngineResult};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -51,14 +52,16 @@ fn pick_host(exclusive: bool) -> EngineResult<cpal::Host> {
 /// The device inputs, as channel pairs. Ids are `device index << 4 | pair`.
 pub(crate) struct CpalInputs {
     exclusive: bool,
+    losses: Losses,
     /// Device names in the order of the last listing (ids index into it).
     devices: Vec<String>,
 }
 
 impl CpalInputs {
-    pub fn new(exclusive: bool) -> Self {
+    pub fn new(exclusive: bool, losses: Losses) -> Self {
         Self {
             exclusive,
+            losses,
             devices: Vec::new(),
         }
     }
@@ -128,8 +131,16 @@ impl InputProvider for CpalInputs {
             .get(dev)
             .cloned()
             .ok_or_else(|| EngineError::Device(format!("no audio input {}", id.0)))?;
-        RingInput::open(self.exclusive, id, &name, pair, sample_rate, max_frames)
-            .map(|s| Box::new(s) as Box<dyn InputSource>)
+        let losses = self.losses.clone();
+        RingInput::open(
+            (self.exclusive, losses),
+            id,
+            &name,
+            pair,
+            sample_rate,
+            max_frames,
+        )
+        .map(|s| Box::new(s) as Box<dyn InputSource>)
     }
 }
 
@@ -166,7 +177,7 @@ pub(crate) struct RingInput {
 
 impl RingInput {
     fn open(
-        exclusive: bool,
+        (exclusive, losses): (bool, Losses),
         id: InputId,
         device_name: &str,
         pair: u16,
@@ -227,10 +238,16 @@ impl RingInput {
                 });
                 let st = state.clone();
                 let rate = sample_rate as f64;
+                let beat = Beat::default();
+                let alive = beat.clone();
+                // named as the person sees it, and cleared: this input works again
+                let shown = pair_name(&name, sc_channels, pair);
+                losses.clear(Some(&shown));
                 let stream = device.build_input_stream(
                     sc,
                     move |data: &[f32], info: &cpal::InputCallbackInfo| {
                         crate::rt::enable_ftz_daz();
+                        alive.tick();
                         let ts = info.timestamp();
                         let lat = ts.callback.saturating_duration_since(ts.capture).as_secs_f64();
                         st.latency.store((lat * rate).round() as u32, Relaxed);
@@ -244,7 +261,7 @@ impl RingInput {
                             }
                         }
                     },
-                    |_err| {},
+                    move |e| losses.on_error(Some(&shown), &e, &beat),
                     None,
                 );
                 let stream = match stream {

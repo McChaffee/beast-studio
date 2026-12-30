@@ -622,6 +622,40 @@ fn note_total(s: &Studio) -> usize {
         .sum()
 }
 
+/// An agent whose playback stands still learns why.
+#[test]
+fn an_agent_hears_that_the_audio_device_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = studio(dir.path());
+    let hub = s.handle().events().unwrap();
+    s.engine.report_device_loss(ph_engine::DeviceLoss {
+        input: None,
+        reason: "unplugged".into(),
+    });
+    let find = || {
+        let events = hub.since(0);
+        events.into_iter().find(|e| e.kind == "audio_device")
+    };
+    let mut found = find();
+    for _ in 0..100 {
+        if found.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        found = find();
+    }
+    let e = found.expect("an event");
+    assert!(e.summary.contains("unplugged"), "{}", e.summary);
+    assert_eq!(e.data["lost"], true);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let n = hub
+        .since(0)
+        .iter()
+        .filter(|e| e.kind == "audio_device")
+        .count();
+    assert_eq!(n, 1, "said once");
+}
+
 #[test]
 fn a_proposal_previews_then_lands_as_one_undo_step_attributed_to_the_agent() {
     let dir = tempfile::tempdir().unwrap();

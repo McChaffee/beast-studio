@@ -310,6 +310,41 @@ fn screenshots_red_line() {
 }
 
 /// The loading screen, mid-way, in both themes.
+/// The two messages about something going wrong: a stopped audio device stays in the status
+/// bar with a way back, and a project that could not be opened gets a dialog at the start.
+#[test]
+fn an_audio_loss_and_an_unreadable_project_are_shown() {
+    let (fx, _) = fixture(true);
+    let mut h = harness(fx.app, 1600.0, 1000.0);
+    wait(&mut h, &|a| a.core.project.channels.len() == 4);
+    h.state()
+        .core
+        .studio
+        .engine
+        .report_device_loss(ph_engine::DeviceLoss {
+            input: None,
+            reason: "The requested audio device is not available.".into(),
+        });
+    assert!(wait(&mut h, &|a| !a.core.device_losses.is_empty()));
+    let toasts = |h: &H| h.state().core.toasts.len();
+    let n = toasts(&h);
+    h.step();
+    assert!(h.query_by_label("Reconnect").is_some());
+    assert!(h.query_by_label("NO AUDIO").is_some());
+    assert_eq!(toasts(&h), n, "said once");
+    shot(&mut h, "audio-lost");
+    h.state_mut().core.toasts.clear();
+    h.state_mut().core.dialog = Some(ph_ui::core::Dialog::OpenFailed {
+        path: "C:/Users/someone/Documents/Beast Studio Projects/Night Drive".into(),
+        error:
+            "project format version 9 is newer than this build understands (3); update Beast Studio"
+                .into(),
+    });
+    h.step();
+    assert!(h.query_by_label("Open another project...").is_some());
+    shot(&mut h, "open-failed");
+}
+
 #[test]
 fn screenshots_of_the_splash() {
     for (theme, prefix) in [

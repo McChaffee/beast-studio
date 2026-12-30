@@ -307,6 +307,8 @@ pub struct AppCore {
     pub engine_config: EngineConfig,
     pub paths: AppPaths,
     pub notice_dismissed: bool,
+    /// Audio devices that stopped, as last shown (see [`AppCore::update`]).
+    pub device_losses: Vec<ph_engine::DeviceLoss>,
     pub audio_notice: Option<String>,
     pub solo_channels: BTreeSet<ChannelId>,
     pub solo_inserts: BTreeSet<u32>,
@@ -487,6 +489,7 @@ impl AppCore {
             engine_config,
             paths,
             notice_dismissed: false,
+            device_losses: Vec::new(),
             audio_notice: None,
             solo_channels: BTreeSet::new(),
             solo_inserts: BTreeSet::new(),
@@ -641,6 +644,18 @@ impl AppCore {
         }
         if self.solo_pending.is_none() {
             self.solo_pending = Some(self.studio.session.submit(|s, _| s.solo().clone()));
+        }
+        // an audio device stopped: say so once; the status bar keeps showing it
+        let losses = self.live().stats.device_losses;
+        if losses != self.device_losses {
+            let before = std::mem::take(&mut self.device_losses);
+            for l in losses.iter().filter(|l| !before.contains(l)) {
+                self.toast(ToastKind::Error, l.message());
+            }
+            if losses.is_empty() {
+                self.toast(ToastKind::Info, "The audio device works again");
+            }
+            self.device_losses = losses;
         }
         // fade things out
         self.toasts.retain(|t| now - t.at < 7.0);
@@ -1112,8 +1127,25 @@ impl AppCore {
         }
     }
 
+    /// Opens the audio device again after it stopped. Not during a recording: stopping keeps
+    /// what was recorded, reopening would lose it.
+    pub fn reconnect_audio(&mut self) {
+        if self.live().recording {
+            self.toast(
+                ToastKind::Warn,
+                "Stop recording first: what was recorded so far is kept",
+            );
+            return;
+        }
+        self.link.reconfigure(self.engine_config.clone());
+    }
+
     /// Switch the audio buffer size (a brief dropout); used by the "use a larger buffer" notice.
     pub fn set_buffer(&mut self, frames: u32) {
+        if self.live().recording {
+            self.toast(ToastKind::Warn, "Stop recording before changing the buffer");
+            return;
+        }
         let mut cfg = self.engine_config.clone();
         cfg.buffer_frames = frames;
         self.engine_config = cfg.clone();

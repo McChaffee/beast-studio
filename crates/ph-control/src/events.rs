@@ -16,8 +16,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 pub struct Event {
     /// Monotonic sequence number.
     pub seq: u64,
-    /// `edit`, `project_replaced`, `transport`, `overload`, `warnings`, `plugin_fault` or
-    /// `proposal` (an agent proposal was submitted, accepted, rejected or went stale).
+    /// `edit`, `project_replaced`, `transport`, `overload`, `warnings`, `plugin_fault`,
+    /// `audio_device` (a device stopped, or works again) or `proposal` (an agent proposal was submitted, accepted, rejected or went stale).
     pub kind: &'static str,
     /// `human` or `agent:<name>` for edits.
     pub author: Option<String>,
@@ -118,6 +118,7 @@ impl EventHub {
                 let (mut playing, mut overloads, mut warned) =
                     (engine.status().playing, engine.stats().overloads, 0usize);
                 let mut faults = engine.plugin_faults().len();
+                let mut lost = Vec::new();
                 loop {
                     std::thread::sleep(Duration::from_millis(200));
                     let Some(h) = weak.upgrade() else { return };
@@ -174,6 +175,28 @@ impl EventHub {
                         );
                     }
                     faults = all.len();
+                    // an audio device stopped, or was opened again
+                    if stats.device_losses != lost {
+                        for l in stats.device_losses.iter().filter(|l| !lost.contains(l)) {
+                            h.publish(
+                                "audio_device",
+                                None,
+                                None,
+                                l.message(),
+                                json!({ "lost": true, "input": l.input, "reason": l.reason }),
+                            );
+                        }
+                        if stats.device_losses.is_empty() {
+                            h.publish(
+                                "audio_device",
+                                None,
+                                None,
+                                "the audio device works again".into(),
+                                json!({ "lost": false }),
+                            );
+                        }
+                        lost.clone_from(&stats.device_losses);
+                    }
                     if stats.warnings.len() != warned {
                         warned = stats.warnings.len();
                         if warned > 0 {

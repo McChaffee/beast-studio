@@ -11,6 +11,18 @@ All notable changes to Beast Studio (formerly Patternhaus). Versions follow the 
   the old format's number). To go back, rename it to `project.json`.
 - Saving flushes `project.json` to the disk before it replaces the old one, so a power cut
   during a save leaves a whole file.
+- **Beast Studio says when the audio device stops**: unplugged, disabled, or replaced as the
+  system's default device (on Windows, plugging in headphones can do that). Before, it just went
+  silent. The status bar shows **NO AUDIO** with a **Reconnect** button, or **INPUT LOST** for a
+  recording input, and agents get an `audio_device` event. A take that was running keeps what it
+  recorded.
+
+### Fixed
+
+- If changing the buffer size failed to open the audio device, no later change could open it
+  again until a restart.
+- Changing the buffer size during a recording lost the take from the project. It now asks you to
+  stop recording first.
 
 ## [v0.4.0-m3b] - Milestone 3b: scripts, controls and skins
 

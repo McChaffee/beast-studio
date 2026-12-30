@@ -24,6 +24,7 @@ pub mod catalog;
 mod cc;
 mod control;
 mod device;
+mod device_loss;
 #[cfg(all(test, loom))]
 mod loom_models;
 pub mod midi;
@@ -47,7 +48,10 @@ pub mod tempo;
 #[cfg(all(test, not(loom)))]
 mod tests;
 
+pub use device_loss::DeviceLoss;
+
 use control::Controller;
+use device_loss::Losses;
 use ph_core::{MIXER_INSERTS, ObjectPath, PatternId, Project, Tick};
 use ph_node::{AssetResolver, Quality};
 use plan::Settings;
@@ -186,6 +190,9 @@ pub struct EngineStats {
     /// Blocks a scripted instrument played unscripted because its script was not ready in
     /// time (M3b), since the engine started. Stays 0 while the script thread keeps up.
     pub script_underruns: u64,
+    /// Audio devices that stopped while in use (unplugged, disabled, no longer the default).
+    /// Empty while all is well; [`Engine::reconfigure`] opens the output again.
+    pub device_losses: Vec<DeviceLoss>,
 }
 
 /// True when scripts in `language` (`luau`, `ksp`) run in this build (KSP always; Luau with
@@ -245,6 +252,7 @@ pub struct Meters {
 pub struct Engine {
     inner: Mutex<Inner>,
     shared: Arc<Shared>,
+    losses: Losses,
 }
 
 struct Inner {
@@ -254,8 +262,10 @@ struct Inner {
     cmds: rtrb::Producer<Command>,
     mirror: TransportStatus,
     project: Arc<Project>,
-    /// Real device (absent for the simulated device).
+    /// Real device (absent for the simulated device, and after a failed reopen).
     device: Option<device::DeviceHandle>,
+    /// Driven by [`SimulatedDevice::pull`], not by a device.
+    simulated: bool,
     _collector: Collector,
     sample_rate: u32,
     buffer_frames: u32,
@@ -397,10 +407,19 @@ impl Engine {
     pub fn start(config: EngineConfig, assets: Arc<dyn AssetResolver>) -> EngineResult<Engine> {
         let shared = Arc::new(Shared::new(MIXER_INSERTS + 1));
         let project = Arc::new(Project::empty("Untitled"));
-        let inner = Self::open_device(config, assets, shared.clone(), project, initial_status())?;
+        let losses = Losses::default();
+        let inner = Self::open_device(
+            config,
+            assets,
+            shared.clone(),
+            project,
+            initial_status(),
+            &losses,
+        )?;
         Ok(Engine {
             inner: Mutex::new(inner),
             shared,
+            losses,
         })
     }
 
@@ -410,6 +429,7 @@ impl Engine {
         shared: Arc<Shared>,
         project: Arc<Project>,
         status: TransportStatus,
+        losses: &Losses,
     ) -> EngineResult<Inner> {
         let (tx, rx) = std::sync::mpsc::channel();
         let workers = worker_count(config.threads);
@@ -419,7 +439,7 @@ impl Engine {
             shared.clone(),
             status.clone(),
         );
-        let handle = device::open(&config, move |sr, frames| {
+        let handle = device::open(&config, losses.clone(), move |sr, frames| {
             let settings = Settings {
                 sample_rate: sr,
                 max_frames: frames.max(16) as usize,
@@ -449,6 +469,7 @@ impl Engine {
             .map_err(|_| EngineError::Device("device thread ended unexpectedly".into()))?;
         rec.set_provider(Some(Box::new(rec_device::CpalInputs::new(
             config.exclusive,
+            losses.clone(),
         ))));
         Ok(Inner {
             plugins: None,
@@ -465,6 +486,7 @@ impl Engine {
             mirror: status,
             project,
             device: Some(handle),
+            simulated: false,
             _collector: collector,
             audition,
         })
@@ -512,6 +534,7 @@ impl Engine {
             mirror: status,
             project,
             device: None,
+            simulated: true,
             _collector: parts.collector,
             audition: parts.audition,
         };
@@ -519,6 +542,7 @@ impl Engine {
             Engine {
                 inner: Mutex::new(inner),
                 shared,
+                losses: Losses::default(),
             },
             SimulatedDevice { rt: parts.rt },
         ))
@@ -635,6 +659,7 @@ impl Engine {
             warnings,
             underruns: g.ctl.audio.underruns.load(Relaxed),
             script_underruns: g.ctl.audio.script.underruns.load(Relaxed),
+            device_losses: self.losses.list(),
         }
     }
 
@@ -916,22 +941,38 @@ impl Engine {
         self.lock().rec.latency()
     }
 
+    /// Lists `loss` in [`EngineStats::device_losses`] as if its device had stopped (tests of
+    /// what shows it have no device to unplug).
+    #[doc(hidden)]
+    pub fn report_device_loss(&self, loss: DeviceLoss) {
+        self.losses.report(loss, &Default::default());
+    }
+
     pub fn stop_audition(&self) {
         let port = self.lock().audition.clone();
         port.post(Box::new(audition::Voice::silence()));
     }
 
-    /// Changes device settings (buffer size, device, exclusive mode) with a brief dropout.
+    /// Changes device settings (buffer size, device, exclusive mode) with a brief dropout. With
+    /// the same settings it opens the device again, after a loss. Refused while recording
+    /// (the take would be lost); when the device cannot be opened, that is a [`DeviceLoss`] of
+    /// the output, and calling this again tries again.
     pub fn reconfigure(&self, config: EngineConfig) -> EngineResult<()> {
         let mut g = self.lock();
-        if g.device.is_none() {
+        if g.simulated {
             return Err(EngineError::Device(
                 "the simulated device cannot be reconfigured; start a new one".into(),
+            ));
+        }
+        if g.rec.is_recording() {
+            return Err(EngineError::Device(
+                "stop the recording before changing the audio device".into(),
             ));
         }
         let _ = &g.config;
         // stop the old stream first (its runtime is dropped on the device thread)
         g.device = None;
+        self.losses.clear_all();
         let status = TransportStatus {
             playing: self.shared.playing.load(Relaxed),
             position: self.shared.position.load(Relaxed),
@@ -943,7 +984,18 @@ impl Engine {
             self.shared.clone(),
             g.project.clone(),
             status,
-        )?;
+            &self.losses,
+        )
+        .inspect_err(|e| {
+            let reason = match e {
+                EngineError::Device(m) => m.clone(),
+                e => e.to_string(),
+            };
+            self.report_device_loss(DeviceLoss {
+                input: None,
+                reason,
+            });
+        })?;
         inner.faults = std::mem::take(&mut g.faults);
         if let Some(env) = g.plugins.take() {
             inner.plugins = Some(env.clone());
