@@ -527,10 +527,7 @@ impl IPluginFactoryTrait for Factory {
     unsafe fn getFactoryInfo(&self, info: *mut PFactoryInfo) -> tresult {
         let info = unsafe { &mut *info };
         copy_cstring("Beast Studio", &mut info.vendor);
-        copy_cstring(
-            "https://github.com/McChaffeeFAF/beast-studio",
-            &mut info.url,
-        );
+        copy_cstring("https://github.com/McChaffee/beast-studio", &mut info.url);
         copy_cstring("", &mut info.email);
         info.flags = PFactoryInfo_::FactoryFlags_::kUnicode as int32;
         kResultOk

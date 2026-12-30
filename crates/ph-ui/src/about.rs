@@ -12,7 +12,7 @@ pub const BRAND_LINE: &str = "Lyric and the Beast Studio name and art © Fluffy 
 pub fn licence_text(asio: bool) -> Vec<String> {
     let mut out = vec![
         format!("Beast Studio {}", env!("CARGO_PKG_VERSION")),
-        "Copyright the Beast Studio contributors. Source: https://github.com/McChaffeeFAF/beast-studio"
+        "Copyright the Beast Studio contributors. Source: https://github.com/McChaffee/beast-studio"
             .into(),
         "Beast Studio is licensed under the MIT licence or the Apache License 2.0, at your option \
          (LICENSE-MIT, LICENSE-APACHE)."

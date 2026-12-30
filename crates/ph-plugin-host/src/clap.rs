@@ -98,7 +98,7 @@ fn host_info() -> HostInfo {
     HostInfo::new(
         "Beast Studio",
         "Beast Studio",
-        "https://github.com/McChaffeeFAF/beast-studio",
+        "https://github.com/McChaffee/beast-studio",
         env!("CARGO_PKG_VERSION"),
     )
     .expect("static host info")
