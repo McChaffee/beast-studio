@@ -1098,6 +1098,38 @@ fn small_song(r: &mut Rig) -> (u32, u32) {
     (pat, ch)
 }
 
+/// A new song never replaces the project saved in the folder: a plain save is refused until
+/// the song has its own place (or New is undone).
+#[test]
+fn a_new_song_is_not_saved_over_the_project_in_the_folder() {
+    let mut r = Rig::new();
+    small_song(&mut r);
+    r.run("file.save", json!({}));
+    let file = r.dir().join("project.json");
+    let refused = |r: &mut Rig| {
+        let before = std::fs::read(&file).unwrap();
+        let e = r.err("file.save", json!({}));
+        assert!(matches!(e, CmdError::OtherProject(_)), "{e}");
+        assert_eq!(std::fs::read(&file).unwrap(), before, "left alone");
+    };
+    r.confirmed("project.new", json!({}));
+    refused(&mut r);
+    // undone: it is the old song again, and redone it is not
+    r.s.undo(&Author::Human).unwrap().unwrap();
+    r.run("file.save", json!({}));
+    r.s.redo(&Author::Human).unwrap().unwrap();
+    refused(&mut r);
+    // replacing it on purpose, then saving on, works; undoing New after that is the old song
+    // in the new one's place
+    r.run("file.save_as", json!({ "path": ".", "overwrite": true }));
+    r.run("file.save", json!({}));
+    r.s.undo(&Author::Human).unwrap().unwrap();
+    assert!(matches!(
+        r.err("file.save", json!({})),
+        CmdError::OtherProject(_)
+    ));
+}
+
 #[test]
 fn file_commands_save_open() {
     let mut r = Rig::new();

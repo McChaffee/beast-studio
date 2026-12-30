@@ -32,6 +32,9 @@ pub struct CommandCtx<'a> {
     /// `project` holds edits of earlier commands in the same batch, not committed yet: the
     /// engine does not have them, and no wait will make it.
     pub pending: bool,
+    /// The song is not the one the project folder holds: a new project was started (or that
+    /// was undone) since the last save or open. `file.save` then never replaces what is there.
+    pub detached: bool,
 }
 
 /// What a command returns.

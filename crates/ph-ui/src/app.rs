@@ -1007,6 +1007,29 @@ impl PhApp {
                 });
                 new_state = Some(Dialog::ImportFlp { path });
             }
+            Dialog::OpenFailed { path, error } => {
+                modal(ctx, "Could not open the project", |ui| {
+                    ui.label(crate::paint::ellipsize_middle(&path, 70));
+                    ui.label(&error);
+                    ui.label(
+                        RichText::new(
+                            "It has not been changed. A new, empty project is open instead, \
+                             in a folder of its own.",
+                        )
+                        .color(self.core.theme.colors.dim),
+                    );
+                    ui.horizontal(|ui| {
+                        if btn(ui, "OK").clicked() {
+                            close = true;
+                        }
+                        if btn(ui, "Open another project...").clicked() {
+                            follow_up = Some(Dialog::OpenProject { path: path.clone() });
+                            close = true;
+                        }
+                    });
+                });
+                new_state = Some(Dialog::OpenFailed { path, error });
+            }
             Dialog::OpenProject { mut path } => {
                 modal(ctx, "Open project", |ui| {
                     ui.label("Project folder (contains project.json):");
@@ -1052,6 +1075,8 @@ impl PhApp {
                             close = true;
                         }
                         if btn(ui, "Cancel").clicked() {
+                            // nor do what was waiting for this save
+                            self.core.after_save = None;
                             close = true;
                         }
                     });

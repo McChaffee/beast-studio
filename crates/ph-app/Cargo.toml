@@ -30,6 +30,9 @@ ph-formats.workspace = true
 ph-sampler-formats.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 # The .exe's icon and version resource (M1 follow-up, M2/T10). Build scripts run on the host,
 # so this is only fetched and built when building on Windows.
 [target.'cfg(windows)'.build-dependencies]

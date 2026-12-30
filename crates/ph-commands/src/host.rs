@@ -84,6 +84,14 @@ pub trait Host {
         let _ = dir;
     }
 
+    /// Copies the files the project keeps in its folder (`samples/`, `instruments/`) into
+    /// `dir`, for `file.save_as`. Plugin states are written by [`Host::save_plugin_states`].
+    /// Additive default: hosts without a filesystem copy nothing.
+    fn copy_project_files(&self, dir: &std::path::Path) -> CmdResult<()> {
+        let _ = dir;
+        Ok(())
+    }
+
     /// The Beast Studio projects folder (`Documents/Beast Studio Projects`): where
     /// `file.import_flp` puts new projects by default, and a folder agents may write to.
     /// Additive default: hosts without one return `None`.

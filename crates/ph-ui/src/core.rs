@@ -143,6 +143,11 @@ pub enum Dialog {
     Unsaved {
         then: AfterPrompt,
     },
+    /// The project named at the start could not be opened; it was left alone.
+    OpenFailed {
+        path: String,
+        error: String,
+    },
     SaveAs {
         path: String,
         overwrite: bool,
@@ -855,8 +860,10 @@ impl AppCore {
                 }
                 // The project folder moved (file.open, FLP import): the browser's project tab, the
                 // save prompts and the layout file follow it.
-                if matches!(d.request.command.as_str(), "file.open" | "file.import_flp")
-                    && let Some(p) = ex.result["path"].as_str()
+                if matches!(
+                    d.request.command.as_str(),
+                    "file.open" | "file.import_flp" | "file.save_as"
+                ) && let Some(p) = ex.result["path"].as_str()
                 {
                     self.paths.project_dir = PathBuf::from(p);
                 }
@@ -911,6 +918,18 @@ impl AppCore {
                 self.conflict = Some(ConflictDialog {
                     request: d.request,
                     conflicts,
+                });
+            }
+            // a new song in the folder of another one: ask where it should go. A pending
+            // "save, then close" goes on after that save.
+            Err(CmdError::OtherProject(dir)) => {
+                let base = ph_control::default_projects_dir()
+                    .or_else(|| dir.parent().map(PathBuf::from))
+                    .unwrap_or(dir);
+                let to = ph_control::unused_project_dir(&base, &self.project.settings.title);
+                self.dialog = Some(Dialog::SaveAs {
+                    path: to.to_string_lossy().into_owned(),
+                    overwrite: false,
                 });
             }
             Err(e) => {

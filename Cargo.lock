@@ -3048,6 +3048,7 @@ dependencies = [
  "ph-sampler-formats",
  "ph-ui",
  "serde_json",
+ "tempfile",
  "winresource",
 ]
 
