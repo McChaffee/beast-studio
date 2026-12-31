@@ -34,6 +34,17 @@ fn read_path(host: &dyn Host, author: &Author, path: &str) -> CmdResult<std::pat
     host.resolve_path(path, FileAccess::Read)
 }
 
+/// Where a save or an export may go: anywhere the person names in full (they typed or picked
+/// it); agents and relative paths keep the confinement of [`Host::resolve_path`].
+fn write_path(host: &dyn Host, author: &Author, path: &str) -> CmdResult<std::path::PathBuf> {
+    let full = Path::new(path);
+    if *author == Author::Human && full.is_absolute() {
+        return normalise_path(full, path)
+            .ok_or_else(|| CmdError::Host(format!("{path}: not a folder on this computer")));
+    }
+    host.resolve_path(path, FileAccess::Write)
+}
+
 pub fn register(r: &mut Registry) {
     r.register(typed(
         "file.save",
@@ -94,16 +105,15 @@ struct Save {
     path: Option<String>,
 }
 
-fn write_project(ctx: &mut CommandCtx<'_>, path: &str) -> CmdResult<CommandOutput> {
-    let dir = ctx.host.resolve_path(path, FileAccess::Write)?;
+fn write_project(ctx: &mut CommandCtx<'_>, dir: &Path) -> CmdResult<CommandOutput> {
     // the values KSP scripts made persistent are written with every save (M3b/T6, owner
     // decision 2026-12-15): into what is written, not into the session, so a save adds no
     // undo step and leaves the history as the person made it
     let (live, persisted) = with_live_persistent(ctx);
     let project = live.as_ref().unwrap_or(ctx.project);
-    ph_formats::save_project(project, &dir).map_err(|e| CmdError::Host(e.to_string()))?;
+    ph_formats::save_project(project, dir).map_err(|e| CmdError::Host(e.to_string()))?;
     // plugin states live beside project.json (DESIGN §10)
-    let states = ctx.host.save_plugin_states(ctx.project, &dir)?;
+    let states = ctx.host.save_plugin_states(ctx.project, dir)?;
     let mut out = json!({ "path": dir });
     if !states.is_empty() {
         out["plugin_states"] = json!(states);
@@ -177,13 +187,11 @@ pub(crate) fn live_persistent(ctx: &CommandCtx<'_>, id: InstrumentId) -> Option<
 fn save(ctx: &mut CommandCtx<'_>, p: Save) -> CmdResult<CommandOutput> {
     let path = p.path.as_deref().unwrap_or(".");
     // another song (File > New since the last save): never over the project that is there
-    if ctx.detached {
-        let dir = ctx.host.resolve_path(path, FileAccess::Write)?;
-        if dir.join(ph_formats::PROJECT_FILE).exists() {
-            return Err(CmdError::OtherProject(dir));
-        }
+    let dir = write_path(ctx.host, ctx.author, path)?;
+    if ctx.detached && dir.join(ph_formats::PROJECT_FILE).exists() {
+        return Err(CmdError::OtherProject(dir));
     }
-    write_project(ctx, path)
+    write_project(ctx, &dir)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -197,12 +205,12 @@ struct SaveAs {
 }
 
 fn save_as(ctx: &mut CommandCtx<'_>, p: SaveAs) -> CmdResult<CommandOutput> {
-    let dir = ctx.host.resolve_path(&p.path, FileAccess::Write)?;
+    let dir = write_path(ctx.host, ctx.author, &p.path)?;
     check_overwrite(&dir.join("project.json"), p.overwrite)?;
     // the project moves to the new folder with its files; the old folder stays as it was, and
     // later saves go to the new one
     ctx.host.copy_project_files(&dir)?;
-    let out = write_project(ctx, &p.path)?;
+    let out = write_project(ctx, &dir)?;
     ctx.host.set_project_dir(&dir);
     Ok(out)
 }
@@ -285,7 +293,7 @@ fn export_audio(ctx: &mut CommandCtx<'_>, p: ExportAudio) -> CmdResult<CommandOu
     {
         return invalid("the range must end after it starts");
     }
-    let path = ctx.host.resolve_path(&p.path, FileAccess::Write)?;
+    let path = write_path(ctx.host, ctx.author, &p.path)?;
     check_overwrite(&path, p.overwrite)?;
     ensure_parent(&path)?;
     let req = RenderRequest {
@@ -389,7 +397,7 @@ struct ExportMidi {
 }
 
 fn export_midi(ctx: &mut CommandCtx<'_>, p: ExportMidi) -> CmdResult<CommandOutput> {
-    let path = ctx.host.resolve_path(&p.path, FileAccess::Write)?;
+    let path = write_path(ctx.host, ctx.author, &p.path)?;
     check_overwrite(&path, p.overwrite)?;
     let what = p.pattern.map_or(MidiExport::Song, MidiExport::Pattern);
     let bytes =

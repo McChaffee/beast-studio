@@ -645,6 +645,48 @@ fn opening_another_project_folder_moves_saves_and_samples_there() {
     );
 }
 
+/// The person saves and exports to any folder they name in full, and later saves follow the
+/// project there. An agent does not get out of its folders that way.
+#[test]
+fn a_person_saves_and_exports_anywhere_and_an_agent_does_not() {
+    let proj = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let s = studio(proj.path());
+    let h = Caller::human();
+    s.run(&h, "file.save", json!({})).unwrap();
+    let there = |sub: &str| outside.path().join(sub).to_string_lossy().into_owned();
+
+    let agent = Caller::agent("claude", Grant(vec![Scope::Full]));
+    for (cmd, path) in [
+        ("file.save", "a"),
+        ("file.save_as", "b"),
+        ("file.export_midi", "c.mid"),
+        ("file.export_audio", "d.wav"),
+    ] {
+        let e = s.run(&agent, cmd, json!({ "path": there(path) }));
+        assert!(e.is_err(), "{cmd}");
+        assert!(!outside.path().join(path).exists(), "{cmd}");
+    }
+
+    // `..` and either slash are fine, and the next plain save goes to the same place
+    let typed = format!("{}/x/../Songs/New", there("").trim_end_matches(['/', '\\']));
+    s.run(&h, "file.save_as", json!({ "path": typed })).unwrap();
+    s.run(&h, "project.set_tempo", json!({ "bpm": 99 }))
+        .unwrap();
+    s.run(&h, "file.save", json!({})).unwrap();
+    assert!(!s.session.call(|s, _| s.unsaved() || s.detached()).unwrap());
+    let saved = ph_formats::load_project(&outside.path().join("Songs/New")).unwrap();
+    assert_eq!(saved.settings.bpm, 99.0);
+    let old = ph_formats::load_project(proj.path()).unwrap();
+    assert_ne!(old.settings.bpm, 99.0);
+    s.run(&h, "file.export_midi", json!({ "path": there("c.mid") }))
+        .unwrap();
+    assert!(outside.path().join("c.mid").exists());
+    // a relative path still may not climb out
+    let e = s.run(&h, "file.save_as", json!({ "path": "../elsewhere" }));
+    assert!(e.is_err());
+}
+
 #[test]
 fn agent_flp_import_is_confined_to_the_projects_folder() {
     let proj = tempfile::tempdir().unwrap();

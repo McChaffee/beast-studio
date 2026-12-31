@@ -24,6 +24,8 @@ All notable changes to Beast Studio (formerly Patternhaus). Versions follow the 
 
 ### Fixed
 
+- **Save As and Export work with any folder.** They were refused outside the current project and
+  `Documents/Beast Studio Projects`. Agents are still limited to those.
 - If changing the buffer size failed to open the audio device, no later change could open it
   again until a restart.
 - Changing the buffer size during a recording lost the take from the project. It now asks you to

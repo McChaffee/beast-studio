@@ -176,29 +176,6 @@ pub fn unused_project_dir(base: &Path, title: &str) -> PathBuf {
         .expect("a free name")
 }
 
-/// Lexically normalises `path` against `base`, refusing `..` that would climb out.
-fn normalise(base: &Path, path: &str) -> Option<PathBuf> {
-    let p = Path::new(path);
-    let joined = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        base.join(p)
-    };
-    let mut out = PathBuf::new();
-    for c in joined.components() {
-        match c {
-            Component::ParentDir => {
-                if !out.pop() {
-                    return None;
-                }
-            }
-            Component::CurDir => {}
-            other => out.push(other),
-        }
-    }
-    Some(out)
-}
-
 impl Host for EngineHost {
     fn script_status(
         &self,
@@ -372,7 +349,7 @@ impl Host for EngineHost {
                 }
             ))
         };
-        let p = normalise(&self.project_dir, path).ok_or_else(deny)?;
+        let p = ph_commands::normalise_path(&self.project_dir, path).ok_or_else(deny)?;
         let mut roots: Vec<&PathBuf> = vec![&self.project_dir];
         roots.extend(self.exports_dir.iter());
         roots.extend(self.projects_dir.iter());
@@ -381,7 +358,7 @@ impl Host for EngineHost {
         }
         let roots: Vec<PathBuf> = roots
             .into_iter()
-            .filter_map(|r| normalise(Path::new("/"), &r.to_string_lossy()))
+            .filter_map(|r| ph_commands::normalise_path(Path::new("/"), &r.to_string_lossy()))
             .collect();
         if roots.iter().any(|r| p.starts_with(r)) {
             Ok(p)

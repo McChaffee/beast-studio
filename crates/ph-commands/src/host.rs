@@ -2,7 +2,30 @@ use crate::*;
 use ph_core::{Project, Tick};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Lexically normalises `path` against `base`, refusing `..` that would climb out.
+pub fn normalise_path(base: &Path, path: &str) -> Option<PathBuf> {
+    let p = Path::new(path);
+    let joined = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base.join(p)
+    };
+    let mut out = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    Some(out)
+}
 
 /// The side-effect port: everything a command can do outside the project data.
 ///
