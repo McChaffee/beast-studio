@@ -29,7 +29,7 @@ use ph_control::{AudioMode, Studio, StudioConfig};
 use ph_core::Project;
 use ph_engine::EngineConfig;
 use ph_ui::{AppPaths, Hooks, PhApp, settings};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -101,17 +101,50 @@ fn start_local_agent_endpoint(studio: &Studio) -> Hooks {
     }
 }
 
-fn load_or_new(dir: &std::path::Path) -> (Project, bool) {
-    if dir.join("project.json").exists() {
-        match ph_formats::load_project(dir) {
-            Ok(p) => return (p, false),
-            Err(e) => eprintln!(
-                "could not open {}: {e}; starting a new project",
-                dir.display()
-            ),
+/// The project the app starts with.
+struct Start {
+    project: Project,
+    /// Where it is saved.
+    dir: PathBuf,
+    is_new: bool,
+    /// The project that was asked for but could not be opened, and why.
+    failed: Option<(PathBuf, String)>,
+}
+
+/// Opens the project in `dir`, or starts a new one there when it has none. A project that
+/// cannot be read (damaged, or from a newer version) is left alone: the new project then gets
+/// an unused folder in `projects` (or beside `dir`), so no save can replace the unread one.
+fn start_project(dir: &Path, projects: Option<PathBuf>) -> Start {
+    let new = |dir: PathBuf, failed| Start {
+        project: Project::empty("Untitled"),
+        dir,
+        is_new: true,
+        failed,
+    };
+    if !dir.join(ph_formats::PROJECT_FILE).exists() {
+        return new(dir.to_path_buf(), None);
+    }
+    match ph_formats::load_project(dir) {
+        Ok(project) => Start {
+            project,
+            dir: dir.to_path_buf(),
+            is_new: false,
+            failed: None,
+        },
+        Err(e) => {
+            eprintln!("could not open {}: {e}", dir.display());
+            let base = projects
+                .or_else(|| {
+                    let full = std::path::absolute(dir).ok()?;
+                    full.parent().map(PathBuf::from)
+                })
+                .unwrap_or_else(|| dir.join("new"));
+            new(
+                ph_control::unused_project_dir(&base, "Untitled"),
+                Some((dir.to_path_buf(), e.to_string())),
+            )
         }
     }
-    (Project::empty("Untitled"), true)
 }
 
 /// What a front end built on this crate brings to the app.
@@ -142,8 +175,12 @@ pub fn run(options: Options) -> eframe::Result {
         .clone()
         .or_else(|| settings::find_assets_dir(exe_dir.as_deref(), cwd.as_deref()))
         .unwrap_or_else(|| PathBuf::from("assets"));
-    let project_dir = args.project_dir.clone();
-    let (project, is_new) = load_or_new(&project_dir);
+    let Start {
+        project,
+        dir: project_dir,
+        is_new,
+        failed,
+    } = start_project(&args.project_dir, ph_control::default_projects_dir());
     // library folders: those named on the command line, then the ones dropped on the browser
     // in earlier sessions (remembered in settings)
     let mut libraries = args.libraries.clone();
@@ -238,6 +275,12 @@ pub fn run(options: Options) -> eframe::Result {
             };
             let mut app = PhApp::new(&cc.egui_ctx, studio, paths, hooks, engine_cfg, notice)?;
             app.show_splash();
+            if let Some((path, error)) = failed {
+                app.core.dialog = Some(ph_ui::core::Dialog::OpenFailed {
+                    path: path.to_string_lossy().into_owned(),
+                    error,
+                });
+            }
             Ok(Box::new(app))
         }),
     );
@@ -254,4 +297,45 @@ pub fn run(options: Options) -> eframe::Result {
         if result.is_ok() { 0 } else { 1 },
     );
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Damaged, or from a newer version: the file stays byte for byte, and the new project
+    /// lives in another folder, so saving it cannot replace the old one.
+    #[test]
+    fn a_project_that_cannot_be_opened_is_left_alone() {
+        let newer = ph_formats::project_to_json(&Project::empty("Song")).replacen(
+            &format!("\"format_version\": {}", ph_core::FORMAT_VERSION),
+            "\"format_version\": 9999",
+            1,
+        );
+        for text in ["{ \"half a pro", newer.as_str()] {
+            let tmp = tempfile::tempdir().unwrap();
+            let song = tmp.path().join("song");
+            std::fs::create_dir_all(&song).unwrap();
+            std::fs::write(song.join("project.json"), text).unwrap();
+            for projects in [Some(tmp.path().join("projects")), None] {
+                let s = start_project(&song, projects);
+                assert!(s.is_new && s.dir != song && !s.dir.exists(), "{:?}", s.dir);
+                assert_eq!(s.failed.as_ref().unwrap().0, song);
+                ph_formats::save_project(&s.project, &s.dir).unwrap();
+            }
+            let after = std::fs::read_to_string(song.join("project.json")).unwrap();
+            assert_eq!(after, text);
+        }
+    }
+
+    #[test]
+    fn a_good_project_opens_and_an_empty_folder_starts_one_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = start_project(tmp.path(), None);
+        assert!(s.is_new && s.failed.is_none() && s.dir == tmp.path());
+        ph_formats::save_project(&Project::empty("Song"), tmp.path()).unwrap();
+        let s = start_project(tmp.path(), None);
+        assert!(!s.is_new && s.failed.is_none() && s.dir == tmp.path());
+        assert_eq!(s.project.settings.title, "Song");
+    }
 }

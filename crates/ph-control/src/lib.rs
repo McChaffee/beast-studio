@@ -43,7 +43,7 @@ pub use endpoint::{
 pub use events::{Event, EventHub};
 pub use grants::{GrantPrompt, Grants, grant_text, parse_grant};
 pub use headless::{HeadlessOptions, find_assets_dir, start_headless};
-pub use host::{EngineHost, default_projects_dir};
+pub use host::{EngineHost, default_projects_dir, unused_project_dir};
 pub use jsonrpc::serve_jsonrpc;
 pub use mcp::PatternhausServer;
 

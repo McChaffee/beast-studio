@@ -37,14 +37,14 @@ fn read_path(host: &dyn Host, author: &Author, path: &str) -> CmdResult<std::pat
 pub fn register(r: &mut Registry) {
     r.register(typed(
         "file.save",
-        "Save the project to its folder (the project folder `.`, unless a path is given).",
+        "Save the project to its folder (the project folder `.`, unless a path is given). A new song is not saved over another project: use file.save_as.",
         Scope::Full,
         READ,
         save,
     ));
     r.register(typed(
         "file.save_as",
-        "Save the project to a folder, replacing the project.json already there.",
+        "Save the project to a folder, with its samples and instruments, and work there from now on. overwrite: true replaces a project already there.",
         Scope::Full,
         READ,
         save_as,
@@ -175,7 +175,15 @@ pub(crate) fn live_persistent(ctx: &CommandCtx<'_>, id: InstrumentId) -> Option<
 }
 
 fn save(ctx: &mut CommandCtx<'_>, p: Save) -> CmdResult<CommandOutput> {
-    write_project(ctx, p.path.as_deref().unwrap_or("."))
+    let path = p.path.as_deref().unwrap_or(".");
+    // another song (File > New since the last save): never over the project that is there
+    if ctx.detached {
+        let dir = ctx.host.resolve_path(path, FileAccess::Write)?;
+        if dir.join(ph_formats::PROJECT_FILE).exists() {
+            return Err(CmdError::OtherProject(dir));
+        }
+    }
+    write_project(ctx, path)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -191,7 +199,12 @@ struct SaveAs {
 fn save_as(ctx: &mut CommandCtx<'_>, p: SaveAs) -> CmdResult<CommandOutput> {
     let dir = ctx.host.resolve_path(&p.path, FileAccess::Write)?;
     check_overwrite(&dir.join("project.json"), p.overwrite)?;
-    write_project(ctx, &p.path)
+    // the project moves to the new folder with its files; the old folder stays as it was, and
+    // later saves go to the new one
+    ctx.host.copy_project_files(&dir)?;
+    let out = write_project(ctx, &p.path)?;
+    ctx.host.set_project_dir(&dir);
+    Ok(out)
 }
 
 #[derive(Deserialize, JsonSchema)]

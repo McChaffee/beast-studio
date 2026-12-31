@@ -115,3 +115,46 @@ fn playing_feeds_position_and_meters_to_the_ui() {
     settle(app);
     assert!(pump_until(app, 2000, |a| !a.core.live().status.playing));
 }
+
+/// File > New, then Save: the saved song stays, the app asks for a folder, and after Save As
+/// (which takes the samples along) plain saves go to the new folder.
+#[test]
+fn a_new_project_asks_for_its_own_folder_and_save_as_moves_there() {
+    use ph_ui::core::Dialog;
+    let (mut fx, _) = fixture(true);
+    let app = &mut fx.app;
+    let dir = fx.dir.path().to_path_buf();
+    app.core.send(mapping::file_save());
+    settle(app);
+    let saved = std::fs::read(dir.join("project.json")).unwrap();
+    std::fs::write(dir.join("samples/take.wav"), b"a take").unwrap();
+
+    app.core.send(mapping::project_new(None));
+    settle(app);
+    app.core.send(mapping::file_save());
+    settle(app);
+    let Some(Dialog::SaveAs { path, overwrite }) = app.core.dialog.clone() else {
+        panic!("expected Save As, got {:?}", app.core.dialog);
+    };
+    assert!(
+        !overwrite && !std::path::Path::new(&path).exists(),
+        "{path}"
+    );
+    assert!(app.core.dirty, "nothing was saved");
+    assert_eq!(std::fs::read(dir.join("project.json")).unwrap(), saved);
+
+    let new = dir.join("second");
+    app.core.send(mapping::file_save_as(&new.to_string_lossy()));
+    settle(app);
+    assert_eq!(app.core.paths.project_dir, new);
+    assert_eq!(
+        std::fs::read(new.join("samples/take.wav")).unwrap(),
+        b"a take"
+    );
+    app.core.send(mapping::set_tempo(99.0));
+    app.core.send(mapping::file_save());
+    settle(app);
+    let second = ph_formats::load_project(&new).unwrap();
+    assert_eq!(second.settings.bpm, 99.0, "saves go to the new folder");
+    assert_eq!(std::fs::read(dir.join("project.json")).unwrap(), saved);
+}

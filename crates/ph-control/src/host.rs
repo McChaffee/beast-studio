@@ -150,6 +150,32 @@ pub fn default_projects_dir() -> Option<PathBuf> {
     Some(home.join("Documents").join("Beast Studio Projects"))
 }
 
+/// A project folder under `base` that does not exist yet, named after `title`: `title`,
+/// `title 2`, ... Nothing is created.
+pub fn unused_project_dir(base: &Path, title: &str) -> PathBuf {
+    let name: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = match name.trim().trim_end_matches('.') {
+        "" => "Untitled",
+        n => n,
+    };
+    (1..)
+        .map(|n| match n {
+            1 => base.join(name),
+            n => base.join(format!("{name} {n}")),
+        })
+        .find(|p| !p.exists())
+        .expect("a free name")
+}
+
 /// Lexically normalises `path` against `base`, refusing `..` that would climb out.
 fn normalise(base: &Path, path: &str) -> Option<PathBuf> {
     let p = Path::new(path);
@@ -745,6 +771,39 @@ impl Host for EngineHost {
             device: m.device,
             target: m.target,
         }))
+    }
+
+    fn copy_project_files(&self, dir: &Path) -> CmdResult<()> {
+        if dir == self.project_dir {
+            return Ok(());
+        }
+        // listed before anything is copied: `dir` may be inside the project folder
+        let mut files = Vec::new();
+        let mut folders = vec![PathBuf::from("samples"), PathBuf::from("instruments")];
+        let err = |p: &Path, e: std::io::Error| CmdError::Host(format!("{}: {e}", p.display()));
+        while let Some(rel) = folders.pop() {
+            let from = self.project_dir.join(&rel);
+            if !from.is_dir() {
+                continue;
+            }
+            for e in std::fs::read_dir(&from).map_err(|e| err(&from, e))? {
+                let e = e.map_err(|e| err(&from, e))?;
+                let to = rel.join(e.file_name());
+                if e.path().is_dir() {
+                    folders.push(to);
+                } else {
+                    files.push(to);
+                }
+            }
+        }
+        for rel in files {
+            let to = dir.join(&rel);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| err(parent, e))?;
+            }
+            std::fs::copy(self.project_dir.join(&rel), &to).map_err(|e| err(&to, e))?;
+        }
+        Ok(())
     }
 
     fn set_project_dir(&mut self, dir: &Path) {

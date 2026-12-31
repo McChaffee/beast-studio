@@ -124,6 +124,11 @@ pub enum CmdError {
     NeedsConfirm(String),
     #[error("undo stopped: {} object(s) were changed since by someone else", .0.len())]
     UndoConflict(Vec<UndoConflict>),
+    /// A plain save of a new song into a folder that holds another project (its path).
+    #[error(
+        "{} holds another project, which was not replaced; save this one in its own folder with file.save_as", .0.display()
+    )]
+    OtherProject(std::path::PathBuf),
     #[error("{0}")]
     Host(String),
     /// The command's contract exists but its implementation is a later track. `track`

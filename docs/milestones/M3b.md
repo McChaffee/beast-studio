@@ -248,7 +248,7 @@ Status per criterion: **met** (by the named tests, which run in CI on Windows, L
 
 1. **Criterion 9:** the checklist [`M3b-owner.md`](../manual-tests/M3b-owner.md), with your own Pianobook library, MIDI keyboard and audio device; optionally, a Kontakt library through your private importer.
 2. **Criterion 7:** on the reference machine, quiet, run `cargo xtask perf --report`. If the figures hold, `cargo xtask perf --update` records the M3b loads (`piano_luau_*`) in the baseline. That was not run here: `perf/baseline-7800x3d.json` is unchanged.
-3. **Merging:** PRs #13 (T5) and #14 (T6), then this branch, with CI green on all three platforms.
+3. **Merging:** done. PRs #13 (T5), #14 (T6) and #15 (T7) were merged by 2026-12-22, each with CI green on all three platforms.
 4. **The tag `v0.4.0-m3b`** needs your OK. The notes are ready in [`docs/releases/v0.4.0-m3b.md`](../releases/v0.4.0-m3b.md), and `CHANGELOG.md` has its `[v0.4.0-m3b]` section. The workspace version is now 0.4.0.
 
 ## Risks

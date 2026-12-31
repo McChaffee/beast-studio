@@ -92,6 +92,8 @@ pub(crate) struct Dry {
     pub patches: PatchSet,
     pub results: Vec<Executed>,
     pub summaries: Vec<String>,
+    /// The song as it is at the end was saved into the project folder.
+    pub saved: bool,
 }
 
 /// The authoritative project plus its history.
@@ -106,6 +108,9 @@ pub struct Session {
     /// Transactions already reverted by an `Undo` entry.
     pub(crate) undone: BTreeSet<u64>,
     next_txn: u64,
+    /// The `project.new` transactions in effect when the project folder last matched the
+    /// session (a save or an open): see [`Session::detached`].
+    home: BTreeSet<u64>,
     pub(crate) solo: SoloState,
     /// Agent proposals (preview mode): pending ones and the recent decisions.
     pub(crate) proposals: crate::proposal::ProposalBook,
@@ -119,6 +124,7 @@ impl Session {
             history: Vec::new(),
             undone: BTreeSet::new(),
             next_txn: 1,
+            home: BTreeSet::new(),
             solo: SoloState::default(),
             proposals: Default::default(),
         }
@@ -173,6 +179,7 @@ impl Session {
             patches: all,
             mut results,
             summaries,
+            saved,
         } = self.dry_batch(caller, &reqs, host)?;
         if !all.is_empty() {
             let txn = self.commit(caller.author.clone(), EntryKind::Do, reqs, all, summaries);
@@ -181,7 +188,26 @@ impl Session {
             }
             self.project = Arc::new(work);
         }
+        if saved {
+            self.home = self.songs_started();
+        }
         Ok(results)
+    }
+
+    /// The `project.new` transactions in effect (not undone).
+    fn songs_started(&self) -> BTreeSet<u64> {
+        self.history
+            .iter()
+            .filter(|e| e.kind == EntryKind::Do && !self.undone.contains(&e.txn))
+            .filter(|e| e.commands.iter().any(|c| c.command == "project.new"))
+            .map(|e| e.txn)
+            .collect()
+    }
+
+    /// Whether the song is not the one the project folder holds: `project.new` replaced it, or
+    /// was undone, since the last save or open. A plain save must not write it there.
+    pub fn detached(&self) -> bool {
+        self.songs_started() != self.home
     }
 
     /// Runs `reqs` against a copy of the project without committing anything: the project
@@ -198,6 +224,8 @@ impl Session {
         let mut all = PatchSet::default();
         let mut results = Vec::with_capacity(reqs.len());
         let mut summaries = Vec::new();
+        let mut detached = self.detached();
+        let mut saved = false;
         for req in reqs {
             let cmd = registry.get(&req.command)?;
             let spec = cmd.spec();
@@ -215,8 +243,21 @@ impl Session {
                 author: &caller.author,
                 host: &mut *host,
                 pending: !all.is_empty(),
+                detached,
             };
             let out = cmd.run(&mut ctx, req.params.clone())?;
+            match spec.id {
+                "project.new" => (detached, saved) = (true, false),
+                // written into the project folder (not a copy somewhere else)
+                "file.save" | "file.save_as"
+                    if host
+                        .resolve_path(".", FileAccess::Read)
+                        .is_ok_and(|d| out.result["path"] == serde_json::json!(d)) =>
+                {
+                    (detached, saved) = (false, true)
+                }
+                _ => {}
+            }
             if !spec.mutating && !out.patches.is_empty() {
                 return Err(CmdError::Other(format!(
                     "{} is read-only but produced patches",
@@ -254,6 +295,7 @@ impl Session {
             patches: all,
             results,
             summaries,
+            saved,
         })
     }
 
@@ -427,6 +469,7 @@ impl Session {
         self.project = Arc::new(project);
         self.history.clear();
         self.undone.clear();
+        self.home.clear();
         self.solo = SoloState::default();
         self.proposals.project_replaced();
     }
