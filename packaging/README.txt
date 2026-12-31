@@ -1,5 +1,5 @@
 Beast Studio (pre-alpha), an open-source pattern-based DAW with an agent interface
-https://github.com/McChaffeeFAF/beast-studio
+https://github.com/McChaffee/beast-studio
 
 Run the app
   Windows:      "Beast Studio.bat" [project_dir]

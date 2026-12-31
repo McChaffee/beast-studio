@@ -13,8 +13,8 @@ The code is free and open source (MIT OR Apache-2.0), and anyone can build it. A
 ## Install and run
 
 **Prebuilt builds.** Download a zip for Windows, Linux or macOS:
-- from the [`nightly`](https://github.com/McChaffeeFAF/beast-studio/releases/tag/nightly) pre-release, rebuilt on every push to `main`;
-- or from a milestone [release](https://github.com/McChaffeeFAF/beast-studio/releases).
+- from the [`nightly`](https://github.com/McChaffee/beast-studio/releases/tag/nightly) pre-release, rebuilt on every push to `main`;
+- or from a milestone [release](https://github.com/McChaffee/beast-studio/releases).
 
 Unzip it anywhere. Each zip holds `beast-studio`, `beast-studio-cli`, the factory `assets/`, the
 licences, `THIRD_PARTY_NOTICES.md` and a short README.

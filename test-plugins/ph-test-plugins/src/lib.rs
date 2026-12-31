@@ -85,7 +85,7 @@ const fn descriptor(
         id: id.as_ptr(),
         name: name.as_ptr(),
         vendor: c"Beast Studio".as_ptr(),
-        url: c"https://github.com/McChaffeeFAF/beast-studio".as_ptr(),
+        url: c"https://github.com/McChaffee/beast-studio".as_ptr(),
         manual_url: c"".as_ptr(),
         support_url: c"".as_ptr(),
         version: c"1.0.0".as_ptr(),

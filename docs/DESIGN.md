@@ -412,7 +412,7 @@ The aim is a professional first impression, at FL-level density and polish, in o
 **Decided 2026-10-10.**
 
 **Repository**
-- Public at `github.com/McChaffeeFAF/beast-studio`, licensed MIT OR Apache-2.0. It can move to an organization later.
+- Public at `github.com/McChaffee/beast-studio`, licensed MIT OR Apache-2.0. It can move to an organization later.
 - **Contributions:** issues are open from day one. Outside PRs are accepted after M1, once the architecture has settled.
 - Contributors sign off commits under the DCO (no CLA) and follow `AGENTS.md` and the clean-room policy.
 
