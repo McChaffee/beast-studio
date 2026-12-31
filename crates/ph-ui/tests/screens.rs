@@ -309,6 +309,36 @@ fn screenshots_red_line() {
     tour("red-line", "red");
 }
 
+/// What a crash left unsaved is offered at the start; restored, it is an unsaved song.
+#[test]
+fn unsaved_work_is_offered_after_a_crash() {
+    use ph_control::autosave::{Autosaver, recoverable};
+    let rec = tempfile::tempdir().unwrap();
+    let every = Duration::from_secs(3600);
+    let (fx, _) = fixture(true);
+    let a = Autosaver::start(fx.app.core.studio.session.clone(), rec.path().into(), every).unwrap();
+    assert!(a.copy_now());
+    drop(a);
+    let gone = Instant::now();
+    while recoverable(rec.path()).is_empty() && gone.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let (fx2, _) = fixture(false);
+    let mut app = fx2.app;
+    app.core.recoverable = recoverable(rec.path());
+    app.core.autosave =
+        Some(Autosaver::start(app.core.studio.session.clone(), rec.path().into(), every).unwrap());
+    let mut h = harness(app, 1600.0, 1000.0);
+    assert!(wait(&mut h, &|a| a.core.dialog.is_some()));
+    shot(&mut h, "recover");
+    h.get_by_label("Restore song").click();
+    assert!(wait(&mut h, &|a| a.core.project.channels.len() == 4));
+    h.step();
+    let core = &h.state().core;
+    assert!(core.dirty && core.dialog.is_none() && core.recoverable.is_empty());
+}
+
 /// The loading screen, mid-way, in both themes.
 /// The two messages about something going wrong: a stopped audio device stays in the status
 /// bar with a way back, and a project that could not be opened gets a dialog at the start.

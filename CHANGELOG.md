@@ -16,6 +16,11 @@ All notable changes to Beast Studio (formerly Patternhaus). Versions follow the 
   silent. The status bar shows **NO AUDIO** with a **Reconnect** button, or **INPUT LOST** for a
   recording input, and agents get an `audio_device` event. A take that was running keeps what it
   recorded.
+- **Recovery copies of unsaved work.** Every two minutes, when something changed, Beast Studio
+  keeps a copy of the song in a folder of its own (the last ten; your saved project is never
+  touched). After a crash or a power cut, the next start offers to restore it. A restored song is
+  unsaved until you save it. Settings changed inside a hosted plugin since the last save are not
+  in a copy.
 
 ### Fixed
 

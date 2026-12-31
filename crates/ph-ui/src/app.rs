@@ -325,6 +325,7 @@ impl PhApp {
                 AfterPrompt::ImportFlp { path, next_to_flp } => {
                     self.core.send(mapping::import_flp_at(&path, next_to_flp))
                 }
+                AfterPrompt::Recover { run } => self.core.restore_recovered(&run),
             }
         }
     }
@@ -967,6 +968,7 @@ impl PhApp {
                     AfterPrompt::NewProject => "New project",
                     AfterPrompt::OpenProject { .. } => "Open project",
                     AfterPrompt::ImportFlp { .. } => "Import FL Studio project",
+                    AfterPrompt::Recover { .. } => "Restore a song",
                 };
                 modal(ctx, title, |ui| {
                     ui.label(format!(
@@ -1044,6 +1046,77 @@ impl PhApp {
                     });
                 });
                 new_state = Some(Dialog::OpenFailed { path, error });
+            }
+            Dialog::Recover { mut deleting } => {
+                let songs = self.core.recoverable.clone();
+                let dim = self.core.theme.colors.dim;
+                modal(ctx, "Restore unsaved work?", |ui| {
+                    ui.label(
+                        "Beast Studio did not close normally. These songs had changes that were not saved.",
+                    );
+                    for r in &songs {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(&r.project.settings.title).strong());
+                        let place = r.project_dir.to_string_lossy();
+                        ui.label(
+                            RichText::new(format!(
+                                "Copy from {}, folder {}",
+                                ago(r.at),
+                                crate::paint::ellipsize_middle(&place, 60)
+                            ))
+                            .color(dim),
+                        );
+                        if r.apart {
+                            ui.label(
+                                RichText::new(
+                                    "Saving it will ask for a folder, so it replaces nothing.",
+                                )
+                                .color(dim),
+                            );
+                        }
+                        ui.push_id(&r.run, |ui| {
+                            ui.horizontal(|ui| {
+                                if btn(ui, "Restore song").clicked() {
+                                    self.core
+                                        .ask_or_do(AfterPrompt::Recover { run: r.run.clone() });
+                                    // it may have opened the "unsaved changes" question
+                                    follow_up = self
+                                        .core
+                                        .dialog
+                                        .take()
+                                        .filter(|d| matches!(d, Dialog::Unsaved { .. }));
+                                    close = true;
+                                }
+                                let sure = deleting.as_ref() == Some(&r.run);
+                                let label = if sure { "Delete for good" } else { "Delete..." };
+                                if btn(ui, label).clicked() {
+                                    if sure {
+                                        ph_control::autosave::discard(r);
+                                        self.core.recoverable.retain(|x| x.run != r.run);
+                                        deleting = None;
+                                    } else {
+                                        deleting = Some(r.run.clone());
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(
+                            "Settings changed inside plugins since the last save may be missing.",
+                        )
+                        .color(dim),
+                    );
+                    if btn(ui, "Not now")
+                        .on_hover_text("Ask again next time")
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+                close |= self.core.recoverable.is_empty();
+                new_state = Some(Dialog::Recover { deleting });
             }
             Dialog::OpenProject { mut path } => {
                 modal(ctx, "Open project", |ui| {
@@ -1361,6 +1434,20 @@ fn effect_kind(e: &ph_core::EffectSpec) -> String {
     }
 }
 
+/// How long ago a Unix time was, roughly.
+fn ago(at: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(at, |d| d.as_secs());
+    let (n, unit) = match now.saturating_sub(at) / 60 {
+        0 => return "less than a minute ago".into(),
+        m @ 1..60 => (m, "minute"),
+        m @ 60..1440 => (m / 60, "hour"),
+        m => (m / 1440, "day"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
 pub(crate) fn modal(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui)) {
     egui::Window::new(title)
         .collapsible(false)
@@ -1402,6 +1489,12 @@ impl eframe::App for PhApp {
     /// The window layout is remembered per user across runs.
     fn on_exit(&mut self) {
         self.core.plugins.editors.close_all();
+        // closed by the person, who was asked about unsaved changes: no recovery copies needed
+        if self.quit_confirmed
+            && let Some(a) = self.core.autosave.take()
+        {
+            a.finish();
+        }
         if let Some(dir) = self.core.paths.config_dir.clone() {
             let _ = settings::save_layout(&settings::layout_path(&dir), &self.layout());
         }

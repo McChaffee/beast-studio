@@ -12,6 +12,7 @@
 //! `EngineHost`. T4 (agent interface) and T5 (UI) build on these.
 
 mod agent;
+pub mod autosave;
 mod connections;
 mod diff;
 mod diff_m2;
@@ -485,6 +486,8 @@ pub fn studio_registry() -> Registry {
     registry
 }
 
+#[cfg(test)]
+mod autosave_tests;
 #[cfg(test)]
 mod catalogue_tests;
 #[cfg(test)]

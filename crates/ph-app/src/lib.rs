@@ -25,7 +25,7 @@ mod agents;
 pub use ph_sampler_formats::Importers;
 
 use ph_commands::{Caller, Request};
-use ph_control::{AudioMode, Studio, StudioConfig};
+use ph_control::{AudioMode, Studio, StudioConfig, autosave};
 use ph_core::Project;
 use ph_engine::EngineConfig;
 use ph_ui::{AppPaths, Hooks, PhApp, settings};
@@ -275,6 +275,18 @@ pub fn run(options: Options) -> eframe::Result {
             };
             let mut app = PhApp::new(&cc.egui_ctx, studio, paths, hooks, engine_cfg, notice)?;
             app.show_splash();
+            // recovery copies of unsaved work, and what a crash left behind last time
+            if let Some(dir) = autosave::default_recovery_dir() {
+                app.core.recoverable = autosave::recoverable(&dir);
+                match autosave::Autosaver::start(
+                    app.core.studio.session.clone(),
+                    dir,
+                    autosave::EVERY,
+                ) {
+                    Ok(a) => app.core.autosave = Some(a),
+                    Err(e) => eprintln!("no recovery copies: {e}"),
+                }
+            }
             if let Some((path, error)) = failed {
                 app.core.dialog = Some(ph_ui::core::Dialog::OpenFailed {
                     path: path.to_string_lossy().into_owned(),

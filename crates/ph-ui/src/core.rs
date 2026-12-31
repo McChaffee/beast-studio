@@ -128,6 +128,10 @@ pub enum AfterPrompt {
         /// Put the project beside the `.flp` instead of in the Beast Studio projects folder.
         next_to_flp: bool,
     },
+    /// Restore the recovered song of this run (its folder).
+    Recover {
+        run: PathBuf,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -147,6 +151,11 @@ pub enum Dialog {
     OpenFailed {
         path: String,
         error: String,
+    },
+    /// The app ended without closing last time: the songs in [`AppCore::recoverable`].
+    Recover {
+        /// "Delete" was pressed once on the copy of this run.
+        deleting: Option<PathBuf>,
     },
     SaveAs {
         path: String,
@@ -307,6 +316,16 @@ pub struct AppCore {
     pub engine_config: EngineConfig,
     pub paths: AppPaths,
     pub notice_dismissed: bool,
+    /// Makes the recovery copies (the app sets it; tests and previews run without).
+    pub autosave: Option<ph_control::autosave::Autosaver>,
+    /// Songs a crash left unsaved, offered at the start.
+    pub recoverable: Vec<ph_control::autosave::Recoverable>,
+    /// The person was asked about [`AppCore::recoverable`].
+    recover_asked: bool,
+    /// The next project replacement is a recovered song, which is not saved anywhere.
+    restoring: bool,
+    /// The autosave problem last shown.
+    autosave_problem: Option<String>,
     /// Audio devices that stopped, as last shown (see [`AppCore::update`]).
     pub device_losses: Vec<ph_engine::DeviceLoss>,
     pub audio_notice: Option<String>,
@@ -489,6 +508,11 @@ impl AppCore {
             engine_config,
             paths,
             notice_dismissed: false,
+            autosave: None,
+            recoverable: Vec::new(),
+            recover_asked: false,
+            restoring: false,
+            autosave_problem: None,
             device_losses: Vec::new(),
             audio_notice: None,
             solo_channels: BTreeSet::new(),
@@ -645,6 +669,21 @@ impl AppCore {
         if self.solo_pending.is_none() {
             self.solo_pending = Some(self.studio.session.submit(|s, _| s.solo().clone()));
         }
+        // after any other message at the start
+        if self.dialog.is_none() && !self.recover_asked && !self.recoverable.is_empty() {
+            self.recover_asked = true;
+            self.dialog = Some(Dialog::Recover { deleting: None });
+        }
+        let problem = self.autosave.as_ref().and_then(|a| a.problem());
+        if problem != self.autosave_problem {
+            if let Some(p) = &problem {
+                self.toast(
+                    ToastKind::Warn,
+                    format!("Could not keep a recovery copy. Save your song. {p}"),
+                );
+            }
+            self.autosave_problem = problem;
+        }
         // an audio device stopped: say so once; the status bar keeps showing it
         let losses = self.live().stats.device_losses;
         if losses != self.device_losses {
@@ -799,7 +838,7 @@ impl AppCore {
             self.solo_channels.clear();
             self.solo_inserts.clear();
             self.project_replaced = true;
-            self.dirty = false;
+            self.dirty = std::mem::take(&mut self.restoring);
         } else {
             self.txn_times.insert(c.txn, std::time::SystemTime::now());
         }
@@ -1160,6 +1199,22 @@ impl AppCore {
         } else {
             self.ready.push(what);
         }
+    }
+
+    /// Opens a recovered song in place of the current one, unsaved.
+    pub fn restore_recovered(&mut self, run: &std::path::Path) {
+        let Some(i) = self.recoverable.iter().position(|r| r.run == run) else {
+            return;
+        };
+        let Some(autosave) = &self.autosave else {
+            return;
+        };
+        let r = self.recoverable.remove(i);
+        if r.project_dir.is_dir() {
+            self.paths.project_dir = r.project_dir.clone();
+        }
+        self.restoring = true;
+        autosave.restore(r);
     }
 
     pub fn open_rename(&mut self, target: RenameTarget) {

@@ -111,6 +111,11 @@ pub struct Session {
     /// The `project.new` transactions in effect when the project folder last matched the
     /// session (a save or an open): see [`Session::detached`].
     home: BTreeSet<u64>,
+    /// Restored from a recovery copy that must not be saved over the project in its folder
+    /// ([`Session::restore`]); until the next save or open.
+    apart: bool,
+    /// The snapshot last saved or opened; `None` when the session holds a restored copy.
+    saved: Option<Arc<Project>>,
     pub(crate) solo: SoloState,
     /// Agent proposals (preview mode): pending ones and the recent decisions.
     pub(crate) proposals: crate::proposal::ProposalBook,
@@ -118,9 +123,12 @@ pub struct Session {
 
 impl Session {
     pub fn new(registry: Arc<Registry>, project: Project) -> Self {
+        let project = Arc::new(project);
         Self {
             registry,
-            project: Arc::new(project),
+            saved: Some(project.clone()),
+            project,
+            apart: false,
             history: Vec::new(),
             undone: BTreeSet::new(),
             next_txn: 1,
@@ -181,6 +189,9 @@ impl Session {
             summaries,
             saved,
         } = self.dry_batch(caller, &reqs, host)?;
+        let save_was_last = reqs
+            .last()
+            .is_some_and(|r| r.command.starts_with("file.save"));
         if !all.is_empty() {
             let txn = self.commit(caller.author.clone(), EntryKind::Do, reqs, all, summaries);
             for r in results.iter_mut().filter(|r| !r.changed.is_empty()) {
@@ -190,6 +201,10 @@ impl Session {
         }
         if saved {
             self.home = self.songs_started();
+            self.apart = false;
+            if save_was_last {
+                self.saved = Some(self.project.clone());
+            }
         }
         Ok(results)
     }
@@ -207,7 +222,29 @@ impl Session {
     /// Whether the song is not the one the project folder holds: `project.new` replaced it, or
     /// was undone, since the last save or open. A plain save must not write it there.
     pub fn detached(&self) -> bool {
-        self.songs_started() != self.home
+        self.apart || self.songs_started() != self.home
+    }
+
+    /// Whether the song has changes that are in no saved project. A new song nobody has
+    /// touched has none.
+    pub fn unsaved(&self) -> bool {
+        let untouched = self.history.last().is_some_and(|e| {
+            e.kind == EntryKind::Do && e.commands.iter().all(|c| c.command == "project.new")
+        });
+        !untouched
+            && self
+                .saved
+                .as_ref()
+                .is_none_or(|s| !Arc::ptr_eq(s, &self.project))
+    }
+
+    /// Opens a recovery copy: like [`Session::reset`], but the song counts as unsaved. With
+    /// `apart`, a plain save will not replace the project in the project folder
+    /// ([`Session::detached`]).
+    pub fn restore(&mut self, project: Project, apart: bool) {
+        self.reset(project);
+        self.saved = None;
+        self.apart = apart;
     }
 
     /// Runs `reqs` against a copy of the project without committing anything: the project
@@ -467,6 +504,8 @@ impl Session {
     /// Transaction numbers keep counting up, so they stay unique for the process.
     pub fn reset(&mut self, project: Project) {
         self.project = Arc::new(project);
+        self.saved = Some(self.project.clone());
+        self.apart = false;
         self.history.clear();
         self.undone.clear();
         self.home.clear();
